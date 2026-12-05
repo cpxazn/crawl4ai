@@ -90,7 +90,7 @@ def attach_mcp(
     base_url: str,              # eg. "http://127.0.0.1:8020"
     timeout: float | None = None,  # httpx timeout in seconds; None = no limit
 ) -> None:
-    """Call once after all routes are declared to expose WS+SSE MCP endpoints."""
+    """Call once after all routes are declared to expose WS+SSE+Streamable HTTP MCP endpoints."""
     server_name = name or app.title or "FastAPI-MCP"
     mcp = Server(server_name)
 
@@ -255,6 +255,83 @@ def attach_mcp(
 
     app.routes.append(Route(f"{base}/sse", endpoint=_MCPSseApp()))
     app.routes.append(Mount(f"{base}/messages", app=sse.handle_post_message))
+
+    # ── Streamable HTTP transport (additive; SSE + WS unchanged) ──
+    #
+    # The MCP spec's successor to SSE: one endpoint, JSON-RPC over POST with
+    # an optional GET event stream, sessions via the Mcp-Session-Id header.
+    # Wired through the SDK's StreamableHTTPSessionManager — the same
+    # machinery fastmcp's http_app(transport="http") uses — which owns
+    # per-session transports, idle timeouts and the task group started from
+    # the app lifespan wrapped below.
+    #
+    # Mounted at BOTH {base} (the canonical /mcp path HTTP clients expect)
+    # and {base}/streamable. server.py adds the exact "{base}" path to the
+    # auth gate's public_paths when no API token is set, matching the "/mcp/"
+    # prefix posture of the other transports; when a token IS set, both stay
+    # behind the gate like every other route.
+    try:
+        from mcp.server.streamable_http import TransportSecuritySettings
+        from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    except ImportError:  # mcp < 1.24 lacks the session manager; SSE/WS still work
+        print("mcp_bridge: streamable HTTP transport skipped (needs mcp>=1.24)")
+    else:
+        class _StreamableServerAdapter:
+            """Adapts the lowlevel Server to the manager's app protocol while
+            reusing the SAME InitializationOptions as the SSE/WS transports,
+            so every transport advertises identical capabilities."""
+
+            def __init__(self, server, opts):
+                self._server = server
+                self._opts = opts
+
+            def create_initialization_options(self):
+                return self._opts
+
+            async def run(self, read_stream, write_stream, initialization_options=None, **kwargs):
+                # The manager forwards stateless/raise_exceptions keywords;
+                # pass them through to the lowlevel Server.run unchanged.
+                await self._server.run(read_stream, write_stream, self._opts, **kwargs)
+
+        # The SDK enables DNS-rebinding protection by default with an EMPTY
+        # allowlist, which would reject ordinary LAN Host headers. This is a
+        # LAN tool server: authentication lives in the AuthGateMiddleware
+        # (mcp-medusa's transport runs with the same posture).
+        _security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+
+        _streamable_manager = StreamableHTTPSessionManager(
+            app=_StreamableServerAdapter(mcp, init_opts),
+            security_settings=_security,
+        )
+
+        class _MCPStreamableApp:
+            """Raw-ASGI pass-through so Starlette's Route does not wrap the
+            manager in request_response() (same trick as _MCPSseApp above)."""
+
+            def __init__(self, manager):
+                self._manager = manager
+
+            async def __call__(self, scope, receive, send):
+                await self._manager.asgi_app(scope, receive, send)
+
+        _streamable_asgi = _MCPStreamableApp(_streamable_manager)
+        app.routes.append(Route(base, endpoint=_streamable_asgi))
+        app.routes.append(Route(f"{base}/streamable", endpoint=_streamable_asgi))
+
+        # The manager's task group must run for the app's whole lifetime:
+        # wrap the existing Starlette lifespan, manager outermost so its
+        # session cleanup runs last (mirrors mcp-medusa's dual transport).
+        from contextlib import asynccontextmanager
+
+        _orig_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def _mcp_lifespan(app_):
+            async with _streamable_manager.run():
+                async with _orig_lifespan(app_):
+                    yield
+
+        app.router.lifespan_context = _mcp_lifespan
 
     # ── schema endpoint ───────────────────────────────────────
     @app.get(f"{base}/schema")
