@@ -292,8 +292,9 @@ MCP is an open protocol that standardizes how applications provide context to LL
 
 ### Connecting via MCP
 
-The Crawl4AI server exposes two MCP endpoints:
+The Crawl4AI server exposes three MCP transports:
 
+- **Streamable HTTP**: `http://localhost:11235/mcp` (also at `/mcp/streamable`)
 - **Server-Sent Events (SSE)**: `http://localhost:11235/mcp/sse`
 - **WebSocket**: `ws://localhost:11235/mcp/ws`
 
@@ -304,6 +305,9 @@ You can add Crawl4AI as an MCP tool provider in Claude Code with a simple comman
 ```bash
 # Add the Crawl4AI server as an MCP provider
 claude mcp add --transport sse c4ai-sse http://localhost:11235/mcp/sse
+
+# Or the Streamable HTTP transport (what some agents require):
+claude mcp add --transport http c4ai http://localhost:11235/mcp
 
 # List all MCP providers to verify it was added
 claude mcp list
