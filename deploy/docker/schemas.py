@@ -86,6 +86,16 @@ class MarkdownRequest(BaseModel):
     c:   Optional[str] = Field("0",   description="Cache‑bust / revision counter")
     provider: Optional[str] = Field(None, description="LLM provider override (e.g., 'anthropic/claude-3-opus')")
     temperature: Optional[float] = Field(None, description="LLM temperature override (0.0-2.0)")
+    excluded_tags: Optional[List[str]] = Field(
+        None,
+        description="Optional HTML tags to exclude before markdown conversion (e.g. ['nav', 'footer', 'aside']).",
+    )
+    max_chars: Optional[int] = Field(
+        None,
+        ge=200,
+        le=500000,
+        description="Optional hard character limit for returned markdown.",
+    )
     # base_url removed: a request-supplied LLM endpoint was a credential-exfil
     # vector. The endpoint is derived server-side from the provider name.
 
