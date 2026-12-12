@@ -29,6 +29,7 @@ from api import (
     handle_stream_crawl_request, handle_crawl_request,
     stream_results
 )
+from fork_reddit import RedditRequest, handle_reddit_request
 from schemas import (
     CrawlRequestWithHooks,
     MarkdownRequest,
@@ -639,7 +640,9 @@ async def get_markdown(
     # the LLM endpoint is server-derived from the provider name only.
     markdown = await handle_markdown_request(
         body.url, body.f, body.q, body.c, config, body.provider,
-        body.temperature
+        body.temperature,
+        excluded_tags=body.excluded_tags,
+        max_chars=body.max_chars,
     )
     return JSONResponse({
         "url": body.url,
@@ -649,6 +652,30 @@ async def get_markdown(
         "markdown": markdown,
         "success": True
     })
+
+
+@app.post("/reddit")
+@limiter.limit(config["rate_limiting"]["default_limit"])
+@mcp_tool("reddit")
+async def extract_reddit(
+    request: Request,
+    body: RedditRequest,
+    _td: Dict = Depends(token_dep),
+):
+    """
+    Extract clean, context-bounded Reddit threads, subreddit listings, search
+    results, or user profiles via Redlib with server-side parsing and filtering.
+
+    Accepts Redlib URLs, Reddit URLs (reddit.com/old.reddit.com/redd.it —
+    rewritten automatically to the configured Redlib mirror), or shorthand
+    such as 'r/LocalLLaMA', 'r/LocalLLaMA/new', 'r/LocalLLaMA/search?q=foo',
+    or 'u/username'.
+
+    Preserves post metadata, scores, authors, OP/MOD badges, UTC timestamps,
+    flairs, external links, and comment nesting depth while enforcing strict
+    character and item budgets (default format='markdown', or format='json').
+    """
+    return JSONResponse(await handle_reddit_request(body))
 
 
 @app.post("/html")

@@ -823,8 +823,8 @@ class LXMLWebScrapingStrategy(ContentScrapingStrategy):
                 except Exception:
                     pass
 
-            # Remove script and style tags
-            for tag in ["style", "link", "meta", "noscript"]:
+            # Remove inert/non-content tags (<template> often embeds large SSR/RSC JSON manifests)
+            for tag in ["style", "link", "meta", "noscript", "template"]:
                 for element in body.xpath(f".//{tag}"):
                     if element.getparent() is not None:
                         element.getparent().remove(element)

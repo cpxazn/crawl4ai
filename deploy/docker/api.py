@@ -340,7 +340,9 @@ async def handle_markdown_request(
     config: Optional[dict] = None,
     provider: Optional[str] = None,
     temperature: Optional[float] = None,
-    base_url: Optional[str] = None
+    base_url: Optional[str] = None,
+    excluded_tags: Optional[List[str]] = None,
+    max_chars: Optional[int] = None,
 ) -> str:
     """Handle markdown generation requests."""
     crawler = None
@@ -391,20 +393,27 @@ async def handle_markdown_request(
         from egress_broker import enforce_egress
         enforce_egress(browser_cfg)
         crawler = await get_crawler(browser_cfg)
+        crawl_cfg = CrawlerRunConfig(
+            markdown_generator=md_generator,
+            scraping_strategy=LXMLWebScrapingStrategy(),
+            cache_mode=cache_mode,
+        )
+        if excluded_tags:
+            crawl_cfg.excluded_tags = excluded_tags
         result = await crawler.arun(
             url=decoded_url,
-            config=CrawlerRunConfig(
-                markdown_generator=md_generator,
-                scraping_strategy=LXMLWebScrapingStrategy(),
-                cache_mode=cache_mode
-            )
+            config=crawl_cfg,
         )
 
         _raise_for_crawl_failure(result)
 
-        return (result.markdown.raw_markdown
-               if filter_type == FilterType.RAW
-               else result.markdown.fit_markdown)
+        md_text = (result.markdown.raw_markdown
+                   if filter_type == FilterType.RAW
+                   else result.markdown.fit_markdown)
+        if max_chars is not None and md_text and len(md_text) > max_chars:
+            suffix = "\n\n... [truncated]"
+            md_text = md_text[: max(0, max_chars - len(suffix))].rstrip() + suffix
+        return md_text
 
     except HTTPException:
         raise
