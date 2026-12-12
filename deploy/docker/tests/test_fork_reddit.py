@@ -239,7 +239,12 @@ def test_normalize_reddit_urls_and_shorthands():
     assert r6 == "https://www.reddit.com/r/selfhosted/hot"
 
 
-def test_request_rejects_invalid_sort_and_time():
+def test_request_defaults_and_rejects_invalid_sort_and_time():
+    default_req = RedditRequest(url="r/LocalLLaMA")
+    assert default_req.max_items == 50
+    assert default_req.max_total_chars == 16000
+    assert default_req.format == "markdown"
+
     with pytest.raises(ValueError):
         RedditRequest(url="r/LocalLLaMA", sort="bogus")
     with pytest.raises(ValueError):
@@ -430,6 +435,19 @@ def test_reddit_endpoint_returns_markdown_and_json(stock_client, monkeypatch):
     body_json = r_json.json()
     assert body_json["post"]["flair"] == "Showcase"
     assert len(body_json["comments"]) == 4
+
+    # Compact JSON omits False/None/empty optional keys while preserving 0 & True
+    c1, c1_1, c1_1_1, c2 = body_json["comments"]
+    assert c1["depth"] == 0
+    assert "parent_id" not in c1
+    for flag in ("is_op", "is_mod", "is_admin", "stickied"):
+        assert flag not in c1
+    assert c1_1["parent_id"] == "c1"
+    assert c1_1["is_op"] is True
+    assert "is_mod" not in c1_1
+    assert c1_1_1["score"] == -3
+    assert c2["is_mod"] is True
+    assert c2["stickied"] is True
 
 
 def test_reddit_tool_registered_in_mcp_schema(stock_client):

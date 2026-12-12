@@ -10,6 +10,7 @@ external links, and comment nesting.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -100,7 +101,7 @@ class RedditRequest(BaseModel):
         ),
     )
     max_items: int = Field(
-        default=30,
+        default=50,
         ge=1,
         le=200,
         description="Maximum comments (threads) or posts/entries (listings/search/user).",
@@ -999,6 +1000,19 @@ def format_reddit_markdown(parsed: Dict[str, Any], req: RedditRequest) -> Tuple[
     return "\n".join(lines), truncated, returned
 
 
+def _compact_json_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Omit default False, None, and empty-string fields for leaner JSON output.
+
+    Preserves integer zeroes (e.g. ``depth=0``, ``score=0``, ``num_comments=0``)
+    by checking identity against ``False`` rather than falsiness.
+    """
+    return {
+        k: v
+        for k, v in item.items()
+        if v is not None and v is not False and v != ""
+    }
+
+
 async def handle_reddit_request(req: RedditRequest) -> Dict[str, Any]:
     """Execute a structured Reddit/Redlib extraction request."""
     try:
@@ -1040,7 +1054,8 @@ async def handle_reddit_request(req: RedditRequest) -> Dict[str, Any]:
             "markdown": md,
         }
 
-    # Structured JSON mode: enforce max_total_chars budget on item list if needed
+    # Structured JSON mode: omit default False/None/empty item fields and
+    # enforce max_total_chars budget against actual compact JSON length.
     result: Dict[str, Any] = {
         "success": True,
         "page_type": parsed["page_type"],
@@ -1049,7 +1064,7 @@ async def handle_reddit_request(req: RedditRequest) -> Dict[str, Any]:
         "next_url": parsed.get("next_url"),
     }
     if parsed["page_type"] == "thread":
-        result["post"] = parsed["post"]
+        result["post"] = _compact_json_item(parsed["post"])
         items_key = "comments"
         items = parsed["comments"]
     elif parsed["page_type"] == "user":
@@ -1061,16 +1076,16 @@ async def handle_reddit_request(req: RedditRequest) -> Dict[str, Any]:
         items_key = "posts"
         items = parsed["posts"]
 
-    # Budget-trim JSON list by approximate serialized size
-    kept_items = []
-    used_chars = len(str(result))
+    kept_items: List[Dict[str, Any]] = []
+    used_chars = len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) + 128
     budget_truncated = False
     for it in items:
-        est = len(str(it)) + 16
+        compact_it = _compact_json_item(it)
+        est = len(json.dumps(compact_it, ensure_ascii=False, separators=(",", ":"))) + 1
         if kept_items and used_chars + est > req.max_total_chars:
             budget_truncated = True
             break
-        kept_items.append(it)
+        kept_items.append(compact_it)
         used_chars += est
 
     result[items_key] = kept_items
